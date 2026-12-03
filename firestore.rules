@@ -18,7 +18,7 @@ service cloud.firestore {
         && request.resource.data.uid == resource.data.uid
         && request.resource.data.name == resource.data.name
         && request.resource.data.code == resource.data.code
-        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['override'])
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['override', 'grp'])
         && (!resource.data.get('scale', {}).get('done', false) || request.resource.data.scale == resource.data.scale));
     }
 

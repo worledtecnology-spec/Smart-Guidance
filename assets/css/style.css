@@ -523,3 +523,5 @@ textarea{min-height:64px;padding:8px 12px} input[type=text],input[type=password]
 .ar-chip{display:flex;align-items:center}
 @media (max-width:700px){ .bot-av{width:64px} .bot-say.mini .bot-av{width:38px} }
 @media (prefers-reduced-motion:reduce){ .bot-fig,.bot .eyes,.bot .ant-b,.bot .arm.r,.bot .hand.r,.bot .mouth,.bubble{animation:none} }
+select.warn{border-color:var(--bad);color:var(--bad)}
+.mytry summary{cursor:pointer;list-style:none;display:flex;gap:6px;align-items:center} .mytry p{margin-top:8px;white-space:pre-wrap}

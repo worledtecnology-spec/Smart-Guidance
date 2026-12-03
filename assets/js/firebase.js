@@ -22,10 +22,10 @@ try {
     studentUser: () => auth.currentUser && isStudentEmail(auth.currentUser.email) ? auth.currentUser.email.split("@")[0] : "",
     async studentLogin(u, pw) { await authReady; if (auth.currentUser) await signOut(auth); await signInWithEmailAndPassword(auth, toEmail(u), pw); return auth.currentUser.uid; },
     // الأدمن ينشئ حساب طالب (Authentication) ثم ملفه (Firestore)
-    async createStudentAccount(name, u, pw) {
+    async createStudentAccount(name, u, pw, grp) {
       if (!creator) creator = getAuth(initializeApp(FIREBASE_CONFIG, "student-creator"));
       const cred = await createUserWithEmailAndPassword(creator, toEmail(u), pw);
-      const data = { name, code: u, uid: cred.user.uid, created: new Date().toISOString() };
+      const data = { name, code: u, uid: cred.user.uid, grp: grp || "imm", created: new Date().toISOString() };
       await signOut(creator);
       await setDoc(S(u), data);
       return data;
@@ -38,6 +38,7 @@ try {
     async logout() { await signOut(auth); },
     async getStudent(code) { const s = await getDoc(S(code)); return s.exists() ? s.data() : null; },
     async saveStudent(code, data) { await setDoc(S(code), data, { merge: true }); },
+    async setGroup(code, v) { await updateDoc(S(code), { grp: v }); },
     async setOverride(code, v) { await updateDoc(S(code), { override: v ? v : deleteField() }); },
     async deleteStudent(code) { await deleteDoc(S(code)); },
     async listStudents() { const q = await getDocs(collection(db, "students")); const o = {}; q.forEach(d => { o[d.id] = d.data(); }); return o; },

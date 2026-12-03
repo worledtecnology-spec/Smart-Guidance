@@ -7,7 +7,10 @@ let A = false, PNAME = "";
 const NL = MOD.lessons.length;
 const LETTERS = ["أ","ب","ج","د"];
 const SNAME = {analytic:"تحليلي", holistic:"كلي"};
-const TITLE = "تصميم بيئة تعلم معززة قائمة على التوجيه الذكي وأثرها في تنمية مهارات صيانة الحاسب الآلي والتفكير المنظومي لدى طلاب تكنولوجيا التعليم";
+const TITLE = "تصميم بيئة تعلم معززة قائمة على اختلاف توقيت تقديم التوجيه الذكي وأثرها في تنمية مهارات صيانة الحاسب الآلي والتفكير المنظومي لدى طلاب تكنولوجيا التعليم";
+// المتغير المستقل: توقيت تقديم التوجيه الذكي (imm فوري / del مؤجل) يحدده القائم على التجربة لكل طالب
+const GRP = {imm:"التجريبية الأولى: توجيه فوري", del:"التجريبية الثانية: توجيه مؤجل"};
+const GRPS = {imm:"فوري", del:"مؤجل"};
 
 /* ================= التخزين ================= */
 const LS = "smart-guidance-adaptive-v1";
@@ -17,7 +20,7 @@ function save(){ try{ localStorage.setItem(LS, JSON.stringify(DB)); }catch(e){} 
 /* ---- المزامنة مع Firebase: ONLINE = متصل بقاعدة البيانات ---- */
 let ONLINE = false, pushT = null, pushFails = 0;
 function schedulePush(){ if(!ONLINE || !me || !DB.students[me]) return; clearTimeout(pushT); pushT = setTimeout(push, 700); }
-function payload(st){ const d = JSON.parse(JSON.stringify(st)); delete d.override; d.uid = FB.uid(); d.updated = Date.now(); return d; }
+function payload(st){ const d = JSON.parse(JSON.stringify(st)); delete d.override; delete d.grp; d.uid = FB.uid(); d.updated = Date.now(); return d; }
 function push(){
   clearTimeout(pushT);
   if(!ONLINE || !me || !DB.students[me]) return Promise.resolve();
@@ -139,6 +142,11 @@ function guideNow(st, i){
   return null;
 }
 const ruleOf = (st, i) => { if(st && st.override) return "R0"; if(i==null) return "R13"; const d = decOf(st, i); return d ? (d.sw||d.rule) : null; };
+const grpOf = st => (st && st.grp==="del") ? "del" : "imm";
+const DEL = () => grpOf(S())==="del";
+// في التوقيت المؤجل: التوجيه يظهر بعد محاولة الطالب المستقلة، والتلميح بعد محاولة ثانية منه
+const tried = i => { const st = S(); return !DEL() || !!(st && st.m && st.m.dly && st.m.dly["L"+i]); };
+const delayLv = n => DEL() ? Math.max(0, n-1) : n;
 const baseLv = i => { const st = S(), d = decOf(st, i); return st && !st.override && d ? (d.lv||0) : 0; };
 function applyStyle(){
   const st = S(), perLesson = ["lesson","activity","self"].includes(PAGE), sty = guideNow(st, perLesson ? PI : null);
@@ -235,7 +243,7 @@ function pInstructions(){
   const steps = [["user","سجّل دخولك","باسم المستخدم وكلمة المرور اللي استلمتهم من القائم على التجربة."],
     ["test","أدِّ الاختبار القبلي","قبل دراسة الموديول."],["book","ادرس الموضوعات بالترتيب","لكل موضوع صفحة محتوى ينتهي بمؤشر أداء، ثم صفحة نشاط، ثم صفحة تقويم ذاتي."],
     ["test","أدِّ الاختبار البعدي","بعد إتمام كل موضوعات الموديول."],["chart","راجع ملخص أدائك","درجاتك وتقدمك."]];
-  const rules = [["lock","الموضوعات تُفتح بالترتيب، ولا يُفتح موضوع قبل إتمام السابق."],["clock","الاختباران ومؤشر الأداء في كل موضوع تُؤدَّى مرة واحدة فقط."],
+  const rules = [["lock","الموضوعات تُفتح بالترتيب، ولا يُفتح موضوع قبل إتمام السابق."],["clock","الاختباران ومؤشر الأداء في كل موضوع تُؤدَّى مرة واحدة فقط."],["pen","في بعض الأنشطة قد يطلب منك «مُرشِد» أن تحاول حل المهمة بنفسك أولاً، ثم يعرض عليك التوجيه."],
     ["save","إجاباتك تُحفظ تلقائياً على هذا الجهاز، فاستخدم نفس الجهاز والمتصفح دائماً."],["shield","الأنشطة العملية تُنفذ في المعمل بعد فصل الكهرباء واتباع قواعد السلامة."],
     ["pen","اكتب إجاباتك بأسلوبك، فالمطلوب تفكيرك أنت."],["help","إذا واجهتك مشكلة فنية فارجع إلى القائم على التجربة."]];
   return head("info","تعليمات استخدام البيئة","اقرأ هذه التعليمات قبل أن تبدأ.")+`
@@ -391,14 +399,15 @@ function diagBox(i){
   const st = S(), d = decOf(st, i);
   return `<div class="card stack s diag"><div class="row"><h2 class="sec grow"><span class="si">${ic("brain")}</span>مؤشر الأداء</h2>${d?`<span class="chip ok">${ic("check")}تم</span>`:""}</div>
     <p class="muted small">${d?"تم تحليل إجابتك وتحديد نوع التوجيه في النشاط.":"أجب عن السؤالين. على أساس إجابتك تحدد البيئة نوع التوجيه المناسب لك في النشاط. يُجاب مرة واحدة."}</p>
-    ${diagQ(i,"p")}${diagQ(i,"w")}${d?guideBanner(i):""}<div class="err">${vp.err||""}</div></div>`;
+    ${diagQ(i,"p")}${diagQ(i,"w")}${d?(tried(i)?guideBanner(i):botSay("حللت إجابتك وحددت التوجيه المناسب لك. سأعرضه عليك في النشاط بعد أن تحاول حل المهمة بنفسك أولاً.", {mode:"", mood:"happy", size:"mini", name:false})):""}<div class="err">${vp.err||""}</div></div>`;
 }
 function guideBanner(i){
   const st = S(), d = decOf(st, i), mode = guideNow(st, i), rid = ruleOf(st, i); if(!mode) return "";
   const an = mode==="analytic", ind = d ? [["steps","سؤال الجزء", d.dp?"صحيح":"غير صحيح", d.dp],["map","سؤال الكل", d.dw?"صحيح":"غير صحيح", d.dw]] : [];
   if(d && i>0){ const pv = Math.max((S().m.need||{})["L"+(i-1)+".a"]||0, 0); ind.push(["bulb","الإرشاد في النشاط السابق", HELP[pv], pv<2]); }
   const mood = d && d.sw ? "alert" : (d && d.dp && d.dw ? "happy" : "think");
-  return botSay(`<h3>سأوجهك ${an?"توجيهاً تحليلياً: من الجزء إلى الكل":"توجيهاً كلياً: من الكل إلى الجزء"}${d&&d.sw?` <span class="chip amber">${ic("refresh")}غيّرت التوجيه أثناء النشاط</span>`:""}</h3>
+  const pre = DEL() && !(d && d.sw) ? "اطلعت على محاولتك. " : "";
+  return botSay(`<h3>${pre}سأوجهك ${an?"توجيهاً تحليلياً: من الجزء إلى الكل":"توجيهاً كلياً: من الكل إلى الجزء"}${d&&d.sw?` <span class="chip amber">${ic("refresh")}غيّرت التوجيه أثناء النشاط</span>`:""}</h3>
     <p>${WHY[rid]||""}</p>
     <details><summary>${ic("info")}لماذا هذا القرار؟</summary><div class="xind">${ind.map(x=>`<span class="${x[3]?"ok":"no"}">${ic(x[0])}${x[1]}: <b>${x[2]}</b></span>`).join("")}<span>${ic("brain")}القاعدة المطبقة: <b dir="ltr">${rid}</b> · ${RID[rid]?RID[rid].when:""}</span></div></details>`, {mode, mood, tag:"قرار التوجيه الذكي", cls:"gdec"});
 }
@@ -441,8 +450,17 @@ function pActivity(){
     if(pr.type==="classify") product = classifyH(m,K+".a",pr.cats,pr.items.map(x=>[x.t,x.c,x.why]),pr.hintH,"صنّف البطاقات كلها ثم تحقق",pr.ex,i);
     product += `<div class="stack s"><h3 class="sec"><span class="si">${ic("map")}</span>تصورك المتكامل</h3><p class="muted">اكتب تصوراً واحداً يجمع جوانب التوجيه السابقة ويربط بينها.</p>${ta(`${K}.H.all`,"اكتب تصورك المتكامل هنا")}</div>`;
   }
+  if(!tried(i) && !done){
+    const v = (m.r[K+".try"]||"");
+    return head("pen",`النشاط التعليمي (${i+1})`,l.t)+brief
+      + botSay(`<h3>حاول أولاً بنفسك</h3><p>اقرأ المهمة جيداً واكتب محاولتك الأولى لحلها دون مساعدة. بعد أن تقدّم محاولتك سأعرض عليك التوجيه المناسب لك لتكمل النشاط.</p>`, {mode:"", mood:"happy", tag:"المحاولة المستقلة"})
+      + `<div class="card stack s"><h3 class="sec"><span class="si">${ic("pen")}</span>محاولتك الأولى</h3>${ta(K+".try","اكتب هنا كيف ستحل المهمة: ماذا ستفعل، وبأي ترتيب، ولماذا؟")}<p class="muted small">اكتب 20 حرفاً على الأقل.</p>
+        <div><button class="btn" data-act="tryDone">${ic("check")}قدّم محاولتي واعرض التوجيه</button></div><div class="err">${vp.err||""}</div></div>`
+      + pager({href:LU(i,"c"), t:"المحتوى"}, null);
+  }
   const startHint = baseLv(i)>=1 && !done ? botSay(`<b>تلميح موجه:</b> ${A ? `ابدأ بـ «${a.A[0]}»، ولا تنتقل للخطوة التالية قبل إتمامها.` : `قبل أن تبدأ، اربط بين «${a.H[0]}» و«${a.H[1]||a.H[0]}»، ثم انظر لباقي الجوانب في ضوئهما.`}${pr.type==="classify"&&HINT_A[i]?" "+HINT_A[i]:""}`, {size:"mini", mood:"think", name:false}) : "";
-  return head("pen",`النشاط التعليمي (${i+1})`,l.t)+guideBanner(i)+startHint+brief
+  const tryBox = DEL() && m.r[K+".try"] ? `<details class="card mytry"><summary>${ic("pen")}<b>محاولتك الأولى</b><span class="muted small">(اضغط لعرضها)</span></summary><p>${esc(m.r[K+".try"])}</p></details>` : "";
+  return head("pen",`النشاط التعليمي (${i+1})`,l.t)+guideBanner(i)+startHint+brief+tryBox
     + (!A && MAP_LESSONS.includes(i) ? systemMap(m,K) : "")
     + `<div class="gpanel"><div class="gh">${ic(A?"steps":"map")}${A?"التوجيه التحليلي: نفّذ المهمة خطوة بخطوة":"التوجيه الكلي: كوّن الصورة الكاملة أولاً"}</div><div class="gb">${guide}</div></div>`
     + product + (done?`<div class="fb ok">${ic("check")}<span>أتممت هذا النشاط.</span></div>`:"") + `<div class="err">${vp.err||""}</div>`
@@ -456,19 +474,19 @@ function classifyA(m,i,pr){
   const key = "L"+i+".a", c = m.c[key] || (m.c[key] = {k:0, e:{}, ok:false}), n = pr.items.length;
   const past = pr.items.slice(0,c.k).map(x=>`<div class="citem r"><div class="row"><span class="chip ok">${ic("check")}${pr.cats[x.c]}</span><b class="grow">${x.t}</b></div><span class="small">${x.why}</span></div>`).join("");
   if(c.k>=n) return `<h3 class="sec"><span class="si">${ic("shapes")}</span>نتيجة التصنيف</h3>${past}`;
-  const x = pr.items[c.k], fb = vp.cfb, wrong = c.e[c.k]||0, solved = fb && fb.ok, lv = wrong ? Math.min(3, wrong + baseLv(i)) : 0;
+  const x = pr.items[c.k], fb = vp.cfb, wrong = c.e[c.k]||0, solved = fb && fb.ok, lv = delayLv(wrong) ? Math.min(3, delayLv(wrong) + baseLv(i)) : 0;
   return `<div class="row"><h3 class="sec grow"><span class="si">${ic("shapes")}</span>صنّف البطاقات واحدة بعد أخرى <span class="chip amber num">${c.k+1} من ${n}</span></h3>${helpChip(lv)}</div>${past}
     <div class="bigcard">${x.t}</div>
     <div class="cats" style="justify-content:center">${pr.cats.map((t,k)=>`<button class="cat ${fb&&fb.k===k?"sel":""}" ${solved?"disabled":""} data-act="cA" data-k="${k}">${t}</button>`).join("")}</div>
     ${solved?`<div class="fb ok">${ic("check")}<span><b>صحيح.</b> ${x.why}</span></div><div style="text-align:center"><button class="btn sm" data-act="cANext">${c.k<n-1?"البطاقة التالية":"إنهاء التصنيف"}${ic("next")}</button></div>`:""}
-    ${fb&&!fb.ok?`<div class="fb bad">${ic("x")}<span><b>ليست «${pr.cats[fb.k]}».</b></span></div>`+(HINT_A[i]?botSay(`<b>تلميح:</b> ${HINT_A[i]}`, {size:"mini", mood:"think", name:false}):""):""}
+    ${fb&&!fb.ok?`<div class="fb bad">${ic("x")}<span><b>ليست «${pr.cats[fb.k]}».</b>${DEL()&&wrong<2?" فكّر مرة أخرى وحاول بنفسك.":""}</span></div>`+(HINT_A[i]&&lv>=1?botSay(`<b>تلميح:</b> ${HINT_A[i]}`, {size:"mini", mood:"think", name:false}):""):""}
     ${!solved&&lv>=2?workedEx(pr.ex,pr.cats):""}
     ${!solved&&lv>=3?reviewBox(i)+`<div class="fb info">${ic("info")}<span>الإجابة الصحيحة: <b>${pr.cats[x.c]}</b>. ${x.why} اختر الفئة الصحيحة لتكمل.</span></div>`:""}`;
 }
 // كلي: كل العناصر معاً ثم تحقق واحد؛ الإرشاد يتدرج مع المحاولات: تلميح عام ← مثال محلول ← مراجعة المحتوى وإظهار الصحيح
 function classifyH(m,key,cats,items,hint,title,ex,li){
   const c = m.c[key] || (m.c[key] = {pick:{}, chk:false, ok:false, tries:0});
-  const right = items.filter((x,j)=>c.pick[j]===x[1]).length, fails = c.fails||0, lv = c.ok || !fails ? 0 : Math.min(3, fails + (/\.a$/.test(key) ? baseLv(li) : 0));
+  const right = items.filter((x,j)=>c.pick[j]===x[1]).length, fails = c.fails||0, lv = c.ok || !delayLv(fails) ? 0 : Math.min(3, delayLv(fails) + (/\.a$/.test(key) ? baseLv(li) : 0));
   return `<div class="row"><h3 class="sec grow"><span class="si">${ic("shapes")}</span>${title}</h3>${helpChip(lv)}</div>
     ${items.map((x,j)=>{ const st = c.chk ? (c.pick[j]===x[1]?"r":"w") : ""; return `<div class="citem ${st}"><b>${x[0]}</b><div class="cats">${cats.map((t,k)=>`<button class="cat ${c.pick[j]===k?"sel":""}" ${c.ok?"disabled":""} data-act="cH" data-key="${key}" data-j="${j}" data-k="${k}">${t}</button>`).join("")}</div>${c.ok&&x[2]?`<span class="small">${x[2]}</span>`:""}${!c.ok&&lv>=3&&st==="w"?`<span class="small">الصحيح: <b>${cats[x[1]]}</b>${x[2]?" · "+x[2]:""}</span>`:""}</div>`; }).join("")}
     ${c.chk&&!c.ok?`<div class="fb bad">${ic("x")}<span><b>${right} من ${items.length} في موضعها الصحيح.</b> العناصر المظللة بالأحمر تحتاج إعادة نظر.</span></div>`:""}
@@ -593,6 +611,7 @@ function arChip(){
   const c = document.getElementById("arChip"); if(!c) return;
   let txt = "";
   if(AS.phase==="overview") txt = AS.play>=0 ? `${AS.play+1}. ${SK.steps[AS.play].t}` : (AS.view>=0 ? `${AS.view+1}. ${SK.steps[AS.view].t}` : "العرض الكلي للمهارة");
+  else if(AS.phase==="run" && DEL() && !((arRec().rev||{})[AS.i]) && AS.view<0) txt = `الخطوة ${AS.i+1}: حاول تنفيذها بنفسك أولاً`;
   else if(AS.phase==="run") txt = `${A?"الخطوة "+(AS.i+1)+": "+SK.steps[AS.i].a:(AS.view>=0&&AS.view!==AS.i?"معاينة: "+SK.steps[AS.view].t:(AS.i+1)+". "+SK.steps[AS.i].t)}`;
   else if(AS.phase==="done") txt = "تمت المهارة بنجاح";
   c.innerHTML = txt ? `<i class="chip-bot">${bot(A?"analytic":"holistic", AS.phase==="done"?"happy":"happy", true)}</i><span>${esc(txt)}</span>` : ""; c.hidden = !txt;
@@ -611,6 +630,14 @@ function arPanelHTML(){
   if(AS.phase==="done") return `<div class="stack s"><div class="fb ok">${ic("check")}<span><b>أتممت مهارة ${SK.title}.</b></span></div>
     <div class="stats"><div class="stat"><b class="num">${fmt(r.time||0)}</b><span>زمن التنفيذ</span></div><div class="stat"><b class="num">${r.attempts||1}</b><span>مرات التدريب</span></div>${!A?`<div class="stat"><b class="num">${r.overview||0}</b><span>مرات الرجوع للعرض الكلي</span></div>`:""}</div>
     <div class="row"><button class="btn ghost" data-act="arRestart">${ic("refresh")}أعد التدريب</button><a class="btn" href="${U.skills}">المهارات العملية${ic("next")}</a></div></div>`;
+  if(DEL() && AS.phase==="run" && !(r.rev && r.rev[AS.i]) && AS.view<0){ // مؤجل: يحاول الطالب الخطوة أولاً
+    const st = SK.steps[AS.i];
+    return `<div class="stack s"><div class="row"><span class="chip v">${ic(A?"steps":"map")}التوجيه ${A?"التحليلي":"الكلي"}</span><span class="grow"></span><span class="chip amber num">${AS.i+1} / ${NS}</span></div>
+      <div class="bar"><i style="width:${AS.i/NS*100}%"></i></div>
+      <div class="ar-step focus"><h3><b>${ic(st.icon)}</b>${AS.i+1}. ${st.t}</h3></div>
+      ${botSay("حاول تنفيذ هذه الخطوة بنفسك على الجهاز أولاً. إذا نجحت اضغط «تم»، وإن احتجت إلى توجيه فاطلبه وسأعرضه لك.", {size:"mini", mood:"happy", name:false})}
+      <div class="row"><button class="btn amber" data-act="arReveal">${ic("eye")}حاولت، اعرض التوجيه</button><button class="btn ghost" data-act="arDone">${ic("check")}تم بدون توجيه</button></div></div>`;
+  }
   if(A){ // تحليلي: خطوة واحدة فقط في كل مرة
     const past = SK.steps.slice(0,AS.i).map((st,k)=>`<div class="ar-past">${ic("check")}<span>${k+1}. ${st.a}</span></div>`).join("");
     return `<div class="stack s"><div class="row"><span class="chip v">${ic("steps")}التوجيه التحليلي</span><span class="grow"></span><span class="chip amber num">${AS.i+1} / ${NS}</span></div>
@@ -639,7 +666,9 @@ function arUpdate(){
 function arFound(scanned){
   const r = arRec(); r.attempts = (r.attempts||0) + 1; r.style = guideNow(S()); r.rule = ruleOf(S()); r.scanned = !!(r.scanned || scanned); r.start = Date.now(); r.steps = {}; delete r.doneAt; delete r.time; r.started = false;
   AS.i = 0; AS.view = -1; AS.play = -1;
-  if(A){ AS.phase = "run"; r.started = true; setModel(1); } else { AS.phase = "overview"; setModel(0); }
+  r.rev = {}; r.self = {};
+  if(DEL()){ AS.phase = "run"; r.started = true; setModel(0); }
+  else if(A){ AS.phase = "run"; r.started = true; setModel(1); } else { AS.phase = "overview"; setModel(0); }
   save(); arUpdate();
 }
 let playT = null;
@@ -651,7 +680,8 @@ function arPlay(){
 }
 function arDoneStep(){
   const r = arRec(); r.steps[AS.i] = Date.now(); AS.view = -1;
-  if(AS.i < NS-1){ AS.i++; setModel(AS.i+1); }
+  if(DEL() && !(r.rev && r.rev[AS.i])){ r.self = r.self || {}; r.self[AS.i] = 1; }
+  if(AS.i < NS-1){ AS.i++; setModel(DEL() ? AS.i : AS.i+1); }
   else { r.doneAt = Date.now(); r.time = Math.round((r.doneAt - r.start)/1000); AS.phase = "done"; setModel(7); }
   save(); arUpdate();
 }
@@ -741,11 +771,11 @@ function pSummary(){
 let adminOk = false; try{ adminOk = sessionStorage.getItem(LS+"-admin")==="1"; }catch(e){}
 const q = v => `"${String(v==null?"":v).replace(/"/g,'""')}"`;
 function csvSummary(){
-  const h = ["code","name","current_guidance","diag_part_correct","diag_whole_correct","decisions_analytic","decisions_holistic","activity_switches","pre_part_pct","pre_whole_pct","pre","post","lessons_done","classify_errors","help_hint","help_example","help_review","map_nodes_explored","ar_ram_done","ar_ram_time_s","ar_ram_attempts","ar_ram_overview_views","ar_ram_plays","ar_ram_camera_scan","ar_elements_opened","ar_element_views","ar_element_scans","started"];
-  return [h.join(","),...Object.values(DB.students).map(s=>{ const m=s.m||{f:{},err:""}; const gd = (s.m&&s.m.ge&&s.m.ge.d)||{}, gv = Object.values(gd), pp = s.m&&s.m.pre ? preProfile(s.m) : {}; return [s.code,s.name,guideNow(s)||"",gv.filter(x=>x.dp).length,gv.filter(x=>x.dw).length,gv.filter(x=>(x.act||x.mode)==="analytic").length,gv.filter(x=>(x.act||x.mode)==="holistic").length,gv.filter(x=>x.act).length,pp.p==null?"":Math.round(pp.p*100),pp.w==null?"":Math.round(pp.w*100),m.pre?m.pre.score:"",m.post?m.post.score:"",s.m?lessonsDone(s.m):0,m.err,...(s.m?helpCounts(s.m):["","",""]),s.m&&s.m.map?Object.values(s.m.map).reduce((a,v)=>a+v.length,0):"",...(()=>{ const a = s.m&&s.m.ar&&s.m.ar.ram; return a ? [a.doneAt?1:0, a.time||"", a.attempts||0, a.overview||0, a.plays||0, a.scanned?1:0] : [0,"","","","",""]; })(),...(()=>{ const c = (s.m&&s.m.arc)||{}, v = Object.values(c); return [v.length, v.reduce((a,x)=>a+(x.n||0),0), v.reduce((a,x)=>a+(x.scan||0)+(x.qr||0),0)]; })(),s.created].map(q).join(","); })].join("\n");
+  const h = ["code","name","group","current_guidance","dominant_guidance","independent_attempts","ar_steps_guidance_requested","ar_steps_without_guidance","diag_part_correct","diag_whole_correct","decisions_analytic","decisions_holistic","activity_switches","pre_part_pct","pre_whole_pct","pre","post","lessons_done","classify_errors","help_hint","help_example","help_review","map_nodes_explored","ar_ram_done","ar_ram_time_s","ar_ram_attempts","ar_ram_overview_views","ar_ram_plays","ar_ram_camera_scan","ar_elements_opened","ar_element_views","ar_element_scans","started"];
+  return [h.join(","),...Object.values(DB.students).map(s=>{ const m=s.m||{f:{},err:""}; const gd = (s.m&&s.m.ge&&s.m.ge.d)||{}, gv = Object.values(gd), pp = s.m&&s.m.pre ? preProfile(s.m) : {}; const rr = (s.m&&s.m.ar&&s.m.ar.ram)||{}; return [s.code,s.name,s.grp||"",guideNow(s)||"",domOf(s)||"",Object.keys((s.m&&s.m.dly)||{}).length,Object.keys(rr.rev||{}).length,Object.keys(rr.self||{}).length,gv.filter(x=>x.dp).length,gv.filter(x=>x.dw).length,gv.filter(x=>(x.act||x.mode)==="analytic").length,gv.filter(x=>(x.act||x.mode)==="holistic").length,gv.filter(x=>x.act).length,pp.p==null?"":Math.round(pp.p*100),pp.w==null?"":Math.round(pp.w*100),m.pre?m.pre.score:"",m.post?m.post.score:"",s.m?lessonsDone(s.m):0,m.err,...(s.m?helpCounts(s.m):["","",""]),s.m&&s.m.map?Object.values(s.m.map).reduce((a,v)=>a+v.length,0):"",...(()=>{ const a = s.m&&s.m.ar&&s.m.ar.ram; return a ? [a.doneAt?1:0, a.time||"", a.attempts||0, a.overview||0, a.plays||0, a.scanned?1:0] : [0,"","","","",""]; })(),...(()=>{ const c = (s.m&&s.m.arc)||{}, v = Object.values(c); return [v.length, v.reduce((a,x)=>a+(x.n||0),0), v.reduce((a,x)=>a+(x.scan||0)+(x.qr||0),0)]; })(),s.created].map(q).join(","); })].join("\n");
 }
-function csvDecisions(){ const rows = [["code","name","lesson","point","guidance","help_start","rule","rule_condition","diag_part_correct","diag_whole_correct","switched_from","time"].join(",")];
-  Object.values(DB.students).forEach(s=>{ ((s.m&&s.m.ge&&s.m.ge.log)||[]).forEach(x=>rows.push([s.code,s.name,x.i+1,x.pt==="diag"?"مؤشر الأداء":"أثناء النشاط",x.mode,x.lv==null?"":HELP[x.lv],x.rule,RID[x.rule]?RID[x.rule].when:"",x.dp==null?"":(x.dp?1:0),x.dw==null?"":(x.dw?1:0),x.from||"",new Date(x.at).toISOString()].map(q).join(","))); });
+function csvDecisions(){ const rows = [["code","name","group","lesson","point","guidance","help_start","rule","rule_condition","diag_part_correct","diag_whole_correct","switched_from","time"].join(",")];
+  Object.values(DB.students).forEach(s=>{ ((s.m&&s.m.ge&&s.m.ge.log)||[]).forEach(x=>rows.push([s.code,s.name,s.grp||"",x.i+1,x.pt==="diag"?"مؤشر الأداء":"أثناء النشاط",x.mode,x.lv==null?"":HELP[x.lv],x.rule,RID[x.rule]?RID[x.rule].when:"",x.dp==null?"":(x.dp?1:0),x.dw==null?"":(x.dw?1:0),x.from||"",new Date(x.at).toISOString()].map(q).join(","))); });
   return rows.join("\n"); }
 function label(k){ const p = k.split("."), i = +p[0].slice(1), l = MOD.lessons[i]; if(!l) return k;
   if(p[1]==="A") return `الموضوع ${i+1} · نشاط · الخطوة ${+p[2].slice(1)+1}: ${l.act.A[+p[2].slice(1)]}`;
@@ -756,6 +786,8 @@ function csvAnswers(){ const rows = [["code","name","item","answer"].join(",")];
 /* ---- لوحة إحصاءات الباحثة ---- */
 const avg = a => a.length ? a.reduce((x,y)=>x+y,0)/a.length : null;
 const f1 = v => v==null ? "-" : (Math.round(v*10)/10).toString();
+// النمط الغالب لدى الطالب عبر الموضوعات (لتكوين خلايا التصميم: التوقيت × النمط)
+function domOf(s){ const gv = Object.values((s.m&&s.m.ge&&s.m.ge.d)||{}); if(!gv.length) return ""; const a = gv.filter(x=>(x.act||x.mode)==="analytic").length; return a*2 > gv.length ? "analytic" : (a*2 < gv.length ? "holistic" : "mixed"); }
 function adminStats(list){
   const tile = (icon,v,t) => `<div class="stat"><b class="num">${v}</b><span>${ic(icon)} ${t}</span></div>`;
   const pre = list.filter(s=>s.m&&s.m.pre).map(s=>s.m.pre.score), post = list.filter(s=>s.m&&s.m.post).map(s=>s.m.post.score), pairs = list.filter(s=>s.m&&s.m.pre&&s.m.post);
@@ -765,9 +797,15 @@ function adminStats(list){
   return `<div class="card stack s"><h3>${ic("chart")} إحصاءات التجربة</h3>
     <div class="stats">${tile("user",list.length,"طالب مسجل")}${tile("test",pre.length,"أدوا القبلي")}${tile("check",post.length,"أكملوا الموديول")}${tile("brain",logs.filter(x=>x.pt==="diag").length,"قرار توجيه")}${tile("refresh",logs.filter(x=>x.pt==="act").length,"تحول أثناء النشاط")}${tile("scan",list.filter(s=>s.m&&s.m.ar&&s.m.ar.ram&&s.m.ar.ram.doneAt).length,"أتموا مهارة RAM")}</div>
     <div class="g2" style="align-items:start">
-      <div class="vchart"><div class="vt">متوسط درجة الاختبار القبلي والبعدي (من 10)</div>
+      <div class="vchart"><div class="vt">متوسط درجة الاختبار القبلي والبعدي لكل مجموعة (من 10)</div>
         <div class="vlegend"><span><i class="s1"></i>القبلي</span><span><i class="s2"></i>البعدي</span></div>
-        <div class="vplot"><div class="vgrid"><span data-v="10"></span><span data-v="5"></span><span data-v="0"></span></div><div class="vg"><div class="vbars">${bar(avg(pre),"s1","القبلي")}${bar(avg(post),"s2","البعدي")}</div><div class="vl">كل الطلاب<small>متوسط الفرق ${pairs.length?f1(avg(pairs.map(s=>s.m.post.score-s.m.pre.score))):"-"}</small></div></div></div></div>
+        <div class="vplot"><div class="vgrid"><span data-v="10"></span><span data-v="5"></span><span data-v="0"></span></div>${["imm","del"].map(g=>{ const L = list.filter(s=>s.grp===g), pr = L.filter(s=>s.m&&s.m.pre).map(s=>s.m.pre.score), po = L.filter(s=>s.m&&s.m.post).map(s=>s.m.post.score), pa = L.filter(s=>s.m&&s.m.pre&&s.m.post);
+          return `<div class="vg"><div class="vbars">${bar(avg(pr),"s1","القبلي")}${bar(avg(po),"s2","البعدي")}</div><div class="vl">${GRPS[g]} (${L.length})<small>متوسط الفرق ${pa.length?f1(avg(pa.map(s=>s.m.post.score-s.m.pre.score))):"-"}</small></div></div>`; }).join("")}</div></div>
+      <div class="scroll"><table class="t"><thead><tr><th>التوقيت × النمط الغالب</th><th>العدد</th><th>متوسط القبلي</th><th>متوسط البعدي</th></tr></thead><tbody>
+        ${["imm","del"].flatMap(g=>["holistic","analytic"].map(md=>{ const L = list.filter(s=>s.grp===g && domOf(s)===md), pr = L.filter(s=>s.m&&s.m.pre).map(s=>s.m.pre.score), po = L.filter(s=>s.m&&s.m.post).map(s=>s.m.post.score);
+          return `<tr><td>${GRPS[g]} · ${SNAME[md]}</td><td class="num">${L.length}</td><td class="num">${f1(avg(pr))}</td><td class="num">${f1(avg(po))}</td></tr>`; })).join("")}
+      </tbody></table><p class="muted small" style="margin-top:6px">النمط الغالب: النمط الذي حدده النظام الخبير للطالب في أكثر الموضوعات (الطلاب المتساوون لا يدخلون في الخلايا).</p></div>
+    </div>
       <div class="scroll"><table class="t"><thead><tr><th>الموضوع</th><th>تحليلي</th><th>كلي</th><th>تحوّل</th><th>أصاب الجزء</th><th>أصاب الكل</th></tr></thead><tbody>
         ${MOD.lessons.map((l,i)=>{ const d = D(i); return `<tr><td>${i+1}. ${l.t}</td><td class="num">${d.filter(x=>x.mode==="analytic").length}</td><td class="num">${d.filter(x=>x.mode==="holistic").length}</td><td class="num">${d.filter(x=>x.act).length}</td><td class="num">${d.filter(x=>x.dp).length}</td><td class="num">${d.filter(x=>x.dw).length}</td></tr>`; }).join("")}
       </tbody></table><p class="muted small" style="margin-top:6px">تحليلي/كلي: قرار مؤشر الأداء. تحوّل: تحول للتحليلي أثناء النشاط (R9).</p></div>
@@ -789,12 +827,12 @@ function pAdmin(){
       +(Object.keys(r).length?"":`<p class="muted">لا توجد إجابات مكتوبة بعد.</p>`)+`<div class="pager"><button class="btn ghost" data-act="adminBack">${ic("prev")}قائمة الطلاب</button><span></span></div>`; }
   const rows = list.map(s=>{ const m=s.m, cur=guideNow(s), gv=Object.values((m&&m.ge&&m.ge.d)||{});
     return `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td>
-
+     <td><select data-grp="${esc(s.code)}" aria-label="المجموعة" class="${s.grp?"":"warn"}"><option value="" ${s.grp?"":"selected"} disabled>غير محددة</option><option value="imm" ${s.grp==="imm"?"selected":""}>فوري (الأولى)</option><option value="del" ${s.grp==="del"?"selected":""}>مؤجل (الثانية)</option></select></td>
      <td><select data-ov="${esc(s.code)}" aria-label="نمط التوجيه"><option value="">تلقائي${!s.override&&cur?" · "+SNAME[cur]:""}</option><option value="analytic" ${s.override==="analytic"?"selected":""}>تحليلي (يدوي، R0)</option><option value="holistic" ${s.override==="holistic"?"selected":""}>كلي (يدوي، R0)</option></select></td>
      <td class="num">${gv.filter(x=>(x.act||x.mode)==="analytic").length} / ${gv.filter(x=>(x.act||x.mode)==="holistic").length}${gv.some(x=>x.act)?` <span class="chip amber" title="تحول أثناء النشاط">${gv.filter(x=>x.act).length}</span>`:""}</td>
      <td class="num">${m&&m.pre?m.pre.score:"-"}</td><td class="num">${m&&m.post?m.post.score:"-"}</td><td class="num">${m?lessonsDone(m)+" / "+NL:"-"}</td><td class="num">${m?m.err:"-"}</td>
      <td><button class="btn ghost sm" data-act="detail" data-code="${esc(s.code)}">السجل</button> <button class="btn ghost sm" data-act="delStu" data-code="${esc(s.code)}">${vp.del===s.code?"تأكيد الحذف":"حذف"}</button></td></tr>`; }).join("");
-  return head("chart","لوحة الباحث","نمط التوجيه يتحدد لكل طالب في كل موضوع من أدائه، بقواعد النظام الخبير")+`
+  return head("chart","لوحة الباحث","مجموعتان: توجيه ذكي فوري / توجيه ذكي مؤجل · نمط التوجيه (كلي/تحليلي) يتحدد من أداء الطالب")+`
     <div class="row">${ONLINE?`<span class="chip ok">${ic("check")}متصل بقاعدة البيانات · ${esc(FB.adminEmail()||"")}</span><button class="btn ghost sm" data-act="adminRefresh">${ic("refresh")}تحديث البيانات</button>`:`<span class="chip amber">${ic("alert")}وضع محلي: البيانات من هذا الجهاز فقط</span>`}<span class="grow"></span><button class="btn ghost sm" data-act="adminOut">${ic("out")}خروج الأدمن</button></div>
     ${addCard()}
     <div class="card row" style="align-items:center;gap:18px"><img src="${qrImg(markerURL(), 10)}" alt="علامة QR لمهارة فك وتركيب RAM" class="qr-img">
@@ -804,7 +842,7 @@ function pAdmin(){
         <div><a class="btn sm" href="${qrImg(markerURL(), 16)}" download="qr-ram.gif">${ic("save")}تحميل العلامة للطباعة</a></div></div></div>
     ${adminStats(list)}
     ${kbCard()}
-    <div class="card stack s"><h3>الطلاب (${list.length})</h3>${ONLINE?`<p class="muted small">الحذف يمسح بيانات الطالب من البيئة. لإعادة استخدام نفس اسم المستخدم، احذف حسابه أيضاً من Firebase Console ← Authentication ← Users.</p>`:""}<div class="scroll"><table class="t"><thead><tr><th>اسم المستخدم</th><th>الاسم</th><th>التوجيه</th><th>قرارات ت / ك</th><th>قبلي</th><th>بعدي</th><th>الموضوعات</th><th>أخطاء</th><th></th></tr></thead><tbody>${rows||`<tr><td colspan="9" class="muted">لا توجد بيانات بعد.</td></tr>`}</tbody></table></div></div>
+    <div class="card stack s"><div class="row"><h3 class="grow">الطلاب (${list.length}) · فوري ${list.filter(s=>s.grp==="imm").length} · مؤجل ${list.filter(s=>s.grp==="del").length}${list.some(s=>!s.grp)?` · <span style="color:var(--bad)">غير محدد ${list.filter(s=>!s.grp).length}</span>`:""}</h3>${list.some(s=>!s.grp)?`<button class="btn sm amber" data-act="balanceGrp">${ic("refresh")}توزيع غير المحددين عشوائياً</button>`:""}</div>${ONLINE?`<p class="muted small">الحذف يمسح بيانات الطالب من البيئة. لإعادة استخدام نفس اسم المستخدم، احذف حسابه أيضاً من Firebase Console ← Authentication ← Users.</p>`:""}<div class="scroll"><table class="t"><thead><tr><th>اسم المستخدم</th><th>الاسم</th><th>المجموعة</th><th>التوجيه</th><th>قرارات ت / ك</th><th>قبلي</th><th>بعدي</th><th>الموضوعات</th><th>أخطاء</th><th></th></tr></thead><tbody>${rows||`<tr><td colspan="10" class="muted">لا توجد بيانات بعد.</td></tr>`}</tbody></table></div></div>
     <div class="g2"><div class="card stack s"><h3>تصدير النتائج (CSV)</h3><textarea class="mono" id="csv1" readonly>${esc(csvSummary())}</textarea><div class="row"><button class="btn sm" data-act="copy" data-t="csv1">نسخ</button><span class="muted small" id="m-csv1"></span></div></div>
       <div class="card stack s"><h3>تصدير سجل قرارات التوجيه (CSV)</h3><textarea class="mono" id="csv3" readonly>${esc(csvDecisions())}</textarea><div class="row"><button class="btn sm" data-act="copy" data-t="csv3">نسخ</button><span class="muted small" id="m-csv3"></span></div></div>
       <div class="card stack s"><h3>تصدير الإجابات المكتوبة (CSV)</h3><textarea class="mono" id="csv2" readonly>${esc(csvAnswers())}</textarea><div class="row"><button class="btn sm" data-act="copy" data-t="csv2">نسخ</button><span class="muted small" id="m-csv2"></span></div></div></div>`;
@@ -844,6 +882,10 @@ document.addEventListener("click", ev=>{
     case "clearAdded": ADDED = []; render(); break;
     case "tq": TT[d.kind][+d.q] = +d.o; vp.err = ""; render(); break;
     case "submitTest": submitTest(PAGE==="pretest"?"pre":"post"); break;
+    case "balanceGrp": { const un = Object.values(DB.students).filter(s=>!s.grp); for(let k=un.length-1;k>0;k--){ const j = Math.floor(Math.random()*(k+1)); [un[k],un[j]] = [un[j],un[k]]; }
+      un.forEach(s=>{ s.grp = balancedGroup(); if(ONLINE) FB.setGroup(s.code, s.grp).catch(e=>alertAdmin(e)); }); save(); render(); break; }
+    case "tryDone": { const K = "L"+PI, v = (m.r[K+".try"]||"").trim(); if(v.length < 20){ fail("اكتب محاولتك الأولى (20 حرفاً على الأقل)."); break; }
+      m.dly = m.dly || {}; m.dly[K] = {at:Date.now(), len:v.length, secs:Math.round(performance.now()/1000)}; save(); vp.err = ""; render(); toTop(); break; }
     case "dq": vp.dg = vp.dg || {}; vp.dg[d.t] = +d.o; vp.err = ""; render(); break;
     case "doneContent": {
       const st = S();
@@ -877,6 +919,7 @@ document.addEventListener("click", ev=>{
     case "arOverview": { const r = arRec(); r.overview = (r.overview||0) + 1; save(); AS.phase = "overview"; AS.view = -1; setModel(0); arUpdate(); break; }
     case "arBack": AS.view = -1; setModel(AS.i+1); arUpdate(); break;
     case "arDone": arDoneStep(); break;
+    case "arReveal": { const r = arRec(); r.rev = r.rev || {}; r.rev[AS.i] = Date.now() - (r.steps[AS.i-1] || r.start); save(); setModel(AS.i+1); arUpdate(); break; }
     case "arRestart": AS.phase = AS.cam || !AS.gl ? "scan" : "scan"; AS.status = ""; arFound(AS.cam); break;
     case "doneSelf": finishSelf(); break;
     case "detail": vp = {detail:d.code}; render(); toTop(); break;
@@ -892,6 +935,7 @@ document.addEventListener("keydown", ev=>{ if(ev.key==="Escape"){ const x = docu
 document.addEventListener("keydown", ev=>{ if((ev.key==="Enter"||ev.key===" ") && ev.target.matches && ev.target.matches("g.sn")){ ev.preventDefault(); ev.target.dispatchEvent(new MouseEvent("click",{bubbles:true})); } });
 document.addEventListener("input", ev=>{ const k = ev.target.dataset && ev.target.dataset.r; if(k && S()){ M().r[k] = ev.target.value; saveSoon(); } });
 document.addEventListener("change", ev=>{
+  if(ev.target.dataset && ev.target.dataset.grp){ const code = ev.target.dataset.grp, s = DB.students[code], v = ev.target.value; if(s && v){ s.grp = v; save(); if(ONLINE) FB.setGroup(code, v).catch(e=>alertAdmin(e)); render(); } return; }
   if(ev.target.dataset && ev.target.dataset.ov){ const code = ev.target.dataset.ov, s = DB.students[code], v = ev.target.value; if(s){ if(v) s.override = v; else delete s.override; save(); if(ONLINE) FB.setOverride(code, v).catch(e=>alertAdmin(e)); render(); } }
   const k = ev.target.dataset && ev.target.dataset.r; if(k && S() && ev.target.tagName==="SELECT"){ M().r[k] = ev.target.value; saveSoon(); }
 });
@@ -906,9 +950,9 @@ document.addEventListener("submit", ev=>{
     setMe(u); save(); goto(nextAfterLogin(S()));
   }
   if(ev.target.id==="pinForm" && ONLINE){ adminLogin(ev.target); return; }
-  if(ev.target.id==="addForm"){ const n = document.getElementById("aName").value, u = document.getElementById("aUser").value, pw = document.getElementById("aPass").value;
+  if(ev.target.id==="addForm"){ const n = document.getElementById("aName").value, u = document.getElementById("aUser").value, pw = document.getElementById("aPass").value, gr = document.getElementById("aGrp").value;
     vp.busy = true; vp.addErr = ""; render();
-    addStudent(n, u, pw).then(r=>{ vp.busy = false; if(!r.ok) vp.addErr = r.msg; render(); if(r.ok){ const f = document.getElementById("aName"); if(f) f.focus(); } }); return; }
+    addStudent(n, u, pw, gr).then(r=>{ vp.busy = false; if(!r.ok) vp.addErr = r.msg; render(); if(r.ok){ const f = document.getElementById("aName"); if(f) f.focus(); } }); return; }
   if(ev.target.id==="pinForm"){ if(document.getElementById("fPin").value === CONFIG.pin){ adminOk = true; try{ sessionStorage.setItem(LS+"-admin","1"); }catch(e){} render(); } else document.getElementById("pinErr").textContent = "الرقم السري غير صحيح."; }
 });
 window.addEventListener("beforeunload", ()=>{ try{ localStorage.setItem(LS, JSON.stringify(DB)); }catch(e){} if(ONLINE && me) push(); });
@@ -952,15 +996,17 @@ const USER_RE = /^[a-z0-9._-]{3,30}$/;
 function genPass(){ const a = new Uint32Array(1); (crypto||window.crypto).getRandomValues(a); return String(100000 + a[0] % 900000); }
 let ADDED = [];   // آخر حسابات أُضيفت في هذه الجلسة (كلمات المرور لا تُحفظ في قاعدة البيانات)
 function addMsg(code){ return ({"auth/email-already-in-use":"اسم المستخدم مستخدم من قبل","auth/weak-password":"كلمة المرور أقل من 6 أحرف","auth/invalid-email":"اسم المستخدم غير صالح","auth/too-many-requests":"محاولات كثيرة، أعد المحاولة بعد قليل","auth/network-request-failed":"تعذر الاتصال","permission-denied":"ليست لديك صلاحية الأدمن"})[code] || "تعذر الإضافة"; }
-async function addStudent(name, u, pw){
-  name = (name||"").trim().replace(/\s+/g," "); u = (u||"").trim().toLowerCase(); pw = (pw||"").trim() || genPass();
-  const row = {name, user:u, pass:pw, ok:false, msg:""};
+function balancedGroup(){ const v = Object.values(DB.students), a = v.filter(s=>s.grp==="imm").length, b = v.filter(s=>s.grp==="del").length; return a<=b ? "imm" : "del"; }
+function parseGrp(x){ x = (x||"").trim(); if(/^(1|imm|فوري|فوري.*|الأولى|اولى)$/i.test(x)) return "imm"; if(/^(2|del|مؤجل|مؤجلة|الثانية|ثانية)$/i.test(x)) return "del"; return ""; }
+async function addStudent(name, u, pw, grp){
+  name = (name||"").trim().replace(/\s+/g," "); u = (u||"").trim().toLowerCase(); pw = (pw||"").trim() || genPass(); grp = grp || balancedGroup();
+  const row = {name, user:u, pass:pw, grp, ok:false, msg:""};
   if(name.split(" ").length < 2) row.msg = "اكتب الاسم كاملاً";
   else if(!USER_RE.test(u)) row.msg = "اسم المستخدم: حروف إنجليزية صغيرة وأرقام فقط (3 أحرف على الأقل)";
   else if(pw.length < 6) row.msg = "كلمة المرور 6 أحرف على الأقل";
   else if(DB.students[u]) row.msg = "اسم المستخدم مستخدم من قبل";
-  else if(ONLINE){ try{ DB.students[u] = await FB.createStudentAccount(name, u, pw); row.ok = true; }catch(e){ console.warn(e); row.msg = addMsg(e && e.code); } }
-  else { DB.students[u] = {name, code:u, pass:pw, created:new Date().toISOString()}; row.ok = true; }
+  else if(ONLINE){ try{ DB.students[u] = await FB.createStudentAccount(name, u, pw, grp); row.ok = true; }catch(e){ console.warn(e); row.msg = addMsg(e && e.code); } }
+  else { DB.students[u] = {name, code:u, pass:pw, grp, created:new Date().toISOString()}; row.ok = true; }
   ADDED.unshift(row); try{ localStorage.setItem(LS, JSON.stringify(DB)); }catch(e){}
   return row;
 }
@@ -971,29 +1017,30 @@ async function addBulk(){
   for(let k=0; k<lines.length; k++){
     const p = lines[k].split(/[,،\t;]+/).map(x=>x.trim());
     vp.prog = `جارٍ الإضافة ${k+1} من ${lines.length}…`; render();
-    await addStudent(p[0], p[1], p[2]);
+    await addStudent(p[0], p[1], p[2], parseGrp(p[3]));
   }
   vp.busy = false; vp.prog = ""; vp.bulk = ""; render();
 }
 function addCard(){
-  const okRows = ADDED.filter(r=>r.ok), list = okRows.map(r=>`${r.name}\t${r.user}\t${r.pass}`).join("\n");
+  const okRows = ADDED.filter(r=>r.ok), list = okRows.map(r=>`${r.name}\t${r.user}\t${r.pass}\t${GRPS[r.grp]}`).join("\n");
   return `<div class="card stack s"><h3>${ic("user")} إضافة الطلاب</h3>
     <div class="g2" style="align-items:start">
       <form id="addForm" class="stack s" novalidate><b class="small">طالب واحد</b>
         <div><label for="aName">الاسم الرباعي</label><input type="text" id="aName" autocomplete="off"></div>
         <div class="g2" style="gap:10px"><div><label for="aUser">اسم المستخدم</label><input type="text" id="aUser" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="s101"></div>
+          <div><label for="aGrp">المجموعة</label><select id="aGrp"><option value="">توزيع متوازن تلقائي</option><option value="imm">${GRP.imm}</option><option value="del">${GRP.del}</option></select></div>
           <div><label for="aPass">كلمة المرور</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" id="aPass" dir="ltr" autocomplete="off" placeholder="6 أحرف على الأقل"><button class="btn ghost sm" type="button" data-act="genPass" title="توليد كلمة مرور">${ic("refresh")}</button></div></div></div>
         <div><button class="btn" type="submit" ${vp.busy?"disabled":""}>${ic("check")}إضافة الطالب</button></div></form>
       <div class="stack s"><b class="small">قائمة طلاب مرة واحدة</b>
-        <label for="fBulk" class="muted small" style="font-weight:500">كل سطر: الاسم، اسم المستخدم، كلمة المرور. لو تركت كلمة المرور فارغة تتولد تلقائياً. تقدر تنسخ الأعمدة الثلاثة من Excel وتلصقها مباشرة.</label>
-        <textarea id="fBulk" class="mono" style="direction:rtl" placeholder="أحمد محمد علي حسن، s101، 123987&#10;منى سامي أحمد محمود، s102">${esc(vp.bulk||"")}</textarea>
+        <label for="fBulk" class="muted small" style="font-weight:500">كل سطر: الاسم، اسم المستخدم، كلمة المرور، المجموعة (فوري أو مؤجل). لو تركت كلمة المرور فارغة تتولد تلقائياً، ولو تركت المجموعة فارغة يتوزع الطالب تلقائياً على المجموعة الأقل عدداً. تقدر تنسخ الأعمدة من Excel وتلصقها مباشرة.</label>
+        <textarea id="fBulk" class="mono" style="direction:rtl" placeholder="أحمد محمد علي حسن، s101، 123987، فوري&#10;منى سامي أحمد محمود، s102، ، مؤجل">${esc(vp.bulk||"")}</textarea>
         <div class="row"><button class="btn" data-act="addBulk" ${vp.busy?"disabled":""}>${ic("list")}إضافة القائمة</button><span class="muted small">${vp.prog||""}</span></div></div>
     </div>
     <div class="err">${vp.addErr||""}</div>
     ${ADDED.length?`<div class="stack s"><div class="fb hint">${ic("alert")}<span>احفظ كلمات المرور دي الآن (انسخها في Excel أو اطبعها للطلاب)؛ لأسباب أمنية لا تُحفظ في قاعدة البيانات ولن تظهر مرة أخرى.</span></div>
-      <div class="scroll"><table class="t"><thead><tr><th>الاسم</th><th>اسم المستخدم</th><th>كلمة المرور</th><th>الحالة</th></tr></thead><tbody>
-      ${ADDED.map(r=>`<tr><td>${esc(r.name)}</td><td dir="ltr">${esc(r.user)}</td><td dir="ltr" class="num">${r.ok?esc(r.pass):"-"}</td><td>${r.ok?`<span class="chip ok">${ic("check")}تمت الإضافة</span>`:`<span class="chip bad">${esc(r.msg)}</span>`}</td></tr>`).join("")}</tbody></table></div>
-      <textarea id="addedList" class="mono" readonly style="position:absolute;left:-9999px;height:1px">${esc("الاسم\tاسم المستخدم\tكلمة المرور\n"+list)}</textarea>
+      <div class="scroll"><table class="t"><thead><tr><th>الاسم</th><th>اسم المستخدم</th><th>كلمة المرور</th><th>المجموعة</th><th>الحالة</th></tr></thead><tbody>
+      ${ADDED.map(r=>`<tr><td>${esc(r.name)}</td><td dir="ltr">${esc(r.user)}</td><td dir="ltr" class="num">${r.ok?esc(r.pass):"-"}</td><td>${GRPS[r.grp]||"-"}</td><td>${r.ok?`<span class="chip ok">${ic("check")}تمت الإضافة</span>`:`<span class="chip bad">${esc(r.msg)}</span>`}</td></tr>`).join("")}</tbody></table></div>
+      <textarea id="addedList" class="mono" readonly style="position:absolute;left:-9999px;height:1px">${esc("الاسم\tاسم المستخدم\tكلمة المرور\tالمجموعة\n"+list)}</textarea>
       <div class="row"><button class="btn sm" data-act="copy" data-t="addedList">نسخ الحسابات المضافة (للصق في Excel)</button><span class="muted small" id="m-addedList"></span><span class="grow"></span><button class="btn ghost sm" data-act="clearAdded">مسح القائمة</button></div></div>`:""}
   </div>`;
 }
