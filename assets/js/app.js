@@ -11,6 +11,11 @@ const TITLE = "تصميم بيئة تعلم معززة قائمة على اخت�
 // المتغير المستقل: توقيت تقديم التوجيه الذكي (imm فوري / del مؤجل) يحدده القائم على التجربة لكل طالب
 const GRP = {imm:"التجريبية الأولى: توجيه فوري", del:"التجريبية الثانية: توجيه مؤجل"};
 const GRPS = {imm:"فوري", del:"مؤجل"};
+// كل موقع مسار مستقل: PATH = "imm" (التوجيه الفوري) أو "del" (التوجيه المؤجل) من config.js
+const SITE = (typeof PATH!=="undefined" && (PATH==="imm"||PATH==="del")) ? PATH : null;
+const PATHS = SITE ? [SITE] : ["imm","del"];
+const PATH_NAME = {imm:"المسار الأول: التوجيه الذكي الفوري", del:"المسار الثاني: التوجيه الذكي المؤجل"};
+if(SITE) document.documentElement.dataset.path = SITE;
 
 /* ================= التخزين ================= */
 const LS = "smart-guidance-adaptive-v1";
@@ -19,15 +24,16 @@ try{ const s = localStorage.getItem(LS); if(s) DB = Object.assign(DB, JSON.parse
 function save(){ try{ localStorage.setItem(LS, JSON.stringify(DB)); }catch(e){} schedulePush(); }
 /* ---- المزامنة مع Firebase: ONLINE = متصل بقاعدة البيانات ---- */
 let ONLINE = false, pushT = null, pushFails = 0;
-function schedulePush(){ if(!ONLINE || !me || !DB.students[me]) return; clearTimeout(pushT); pushT = setTimeout(push, 700); }
+const isPV = c => /^pv-/.test(c||"");
+function schedulePush(){ if(!ONLINE || !me || !DB.students[me] || isPV(me)) return; clearTimeout(pushT); pushT = setTimeout(push, 700); }
 function payload(st){ const d = JSON.parse(JSON.stringify(st)); delete d.override; delete d.grp; d.uid = FB.uid(); d.updated = Date.now(); return d; }
 function push(){
   clearTimeout(pushT);
-  if(!ONLINE || !me || !DB.students[me]) return Promise.resolve();
+  if(!ONLINE || !me || !DB.students[me] || isPV(me)) return Promise.resolve();
   return FB.saveStudent(me, payload(DB.students[me])).then(()=>{ pushFails = 0; syncNote(""); })
     .catch(e=>{ pushFails++; console.warn("save failed", e); syncNote(e && e.code==="permission-denied" ? "تعذر حفظ بياناتك. سجل الدخول مرة أخرى." : "تعذر الحفظ على الخادم الآن. ستُرسل إجاباتك تلقائياً عند عودة الاتصال."); });
 }
-function flush(){ if(!ONLINE || !me) return Promise.resolve(); return Promise.race([push(), new Promise(r=>setTimeout(r, 2500))]); }
+function flush(){ if(!ONLINE || !me || isPV(me)) return Promise.resolve(); return Promise.race([push(), new Promise(r=>setTimeout(r, 2500))]); }
 function syncNote(msg){ let n = document.getElementById("sync"); if(!n){ n = document.createElement("div"); n.id = "sync"; n.setAttribute("role","status"); document.body.appendChild(n); } n.textContent = msg; n.classList.toggle("on", !!msg); }
 let saveT = null; function saveSoon(){ clearTimeout(saveT); saveT = setTimeout(save, 400); }
 let me = null;
@@ -142,10 +148,17 @@ function guideNow(st, i){
   return null;
 }
 const ruleOf = (st, i) => { if(st && st.override) return "R0"; if(i==null) return "R13"; const d = decOf(st, i); return d ? (d.sw||d.rule) : null; };
-const grpOf = st => (st && st.grp==="del") ? "del" : "imm";
+const grpOf = st => SITE || ((st && st.grp==="del") ? "del" : "imm");
 const DEL = () => grpOf(S())==="del";
 // في التوقيت المؤجل: التوجيه يظهر بعد محاولة الطالب المستقلة، والتلميح بعد محاولة ثانية منه
 const tried = i => { const st = S(); return !DEL() || !!(st && st.m && st.m.dly && st.m.dly["L"+i]); };
+const pathChip = () => S() ? (DEL() ? `<span class="chip path del">${ic("clock")}المسار الثاني: التوجيه المؤجل</span>` : `<span class="chip path imm">${ic("power")}المسار الأول: التوجيه الفوري</span>`) : "";
+// شريط يوضح توقيت ظهور التوجيه في النشاط
+function timingBar(i, stage){
+  const del = DEL(), st = del ? [["alert","قراءة المهمة"],["pen","محاولتك المستقلة"],["brain","التوجيه الذكي"],["check","إكمال التنفيذ"]] : [["alert","قراءة المهمة"],["brain","التوجيه الذكي فوراً"],["check","التنفيذ بالتوجيه"]];
+  const cur = del ? (stage==="try" ? 1 : 2) : 1;
+  return `<div class="tbar ${del?"del":"imm"}"><span class="tlab">${ic(del?"clock":"power")}${del?"توجيه مؤجل: يظهر بعد محاولتك":"توجيه فوري: يظهر مع بداية النشاط"}</span><ol>${st.map((x,k)=>`<li class="${k<cur?"dn":k===cur?"cur":""}">${ic(x[0])}<span>${x[1]}</span></li>`).join("")}</ol></div>`;
+}
 const delayLv = n => DEL() ? Math.max(0, n-1) : n;
 const baseLv = i => { const st = S(), d = decOf(st, i); return st && !st.override && d ? (d.lv||0) : 0; };
 function applyStyle(){
@@ -193,7 +206,7 @@ function gate(){
   if(PAGE==="pretest" && m.pre) return U.preResult;
   if(PAGE==="preResult" && !m.pre) return U.pretest;
   if(["lessons","lesson","activity","self","posttest","postResult"].includes(PAGE) && !m.pre) return U.pretest;
-  if(PAGE==="lesson" && PI>0 && !lessonDone(m,PI-1)) return U.lessons;
+  if(PAGE==="lesson" && PI>0 && !lessonDone(m,PI-1) && !st.preview) return U.lessons;
   if(PAGE==="activity" && !(m.f["L"+PI+".c"] && (decOf(st,PI) || st.override))) return LU(PI,"c");
   if(PAGE==="self" && !m.f["L"+PI+".a"]) return LU(PI,"a");
   if(PAGE==="posttest" && m.post) return U.postResult;
@@ -204,6 +217,7 @@ function gate(){
 
 /* ================= الهيدر والأيقونات ================= */
 const SECTION = {home:"home", instructions:"instructions", login:"account", summary:"summary", admin:"admin"};
+function pvBar(){ const st = S(); return st && st.preview ? `<div class="pvbar">${ic("eye")}<span>وضع المعاينة · <b>${DEL()?"المسار الثاني: التوجيه المؤجل":"المسار الأول: التوجيه الفوري"}</b> · البيانات لا تُحفظ</span><button class="btn sm ghost" data-act="logout">${ic("out")}إنهاء المعاينة</button></div>` : ""; }
 function topBar(){
   const st = S(), sec = SECTION[PAGE] != null ? SECTION[PAGE] : "modules";
   const items = [["home",U.home,"home","الرئيسية","#2f7cf6"],["instructions",U.instructions,"info","التعليمات","#f59e0b"],
@@ -215,12 +229,13 @@ function topBar(){
   const adm = `<a class="nv ${sec==="admin"?"on":""}" href="${U.admin}" style="--c:#334155" ${sec==="admin"?'aria-current="page"':""}><span class="nb">${ic("lock")}</span><span class="nl">دخول الأدمن</span></a>`;
   return `<header class="hdr"><div class="in">
       <img class="lg-uni" src="${LOGOS.uni}" alt="شعار جامعة الزقازيق">
-      <div class="ttl"><b>بيئة تعلم معززة قائمة على التوجيه الذكي</b><span>لتنمية مهارات صيانة الحاسب الآلي والتفكير المنظومي لدى طلاب تكنولوجيا التعليم</span></div>
+      <div class="ttl"><b>بيئة تعلم معززة قائمة على التوجيه الذكي</b>${SITE?`<i class="pribbon">${ic(SITE==="del"?"clock":"power")}${PATH_NAME[SITE]}</i>`:""}<span>لتنمية مهارات صيانة الحاسب الآلي والتفكير المنظومي لدى طلاب تكنولوجيا التعليم</span></div>
       <img class="lg-fac" src="${LOGOS.fac}" alt="شعار كلية التربية النوعية - جامعة الزقازيق">
     </div></header><div class="hline"></div>
     <nav class="icons" aria-label="صفحات البيئة">${nv}${acc}${adm}</nav>`;
 }
-const head = (icon,title,sub="") => `<section class="phead"><div class="pi">${ic(icon)}</div><div><h1>${title}</h1>${sub?`<p>${sub}</p>`:""}</div></section>`;
+const PATH_PAGES = ["modules","module","goals","lessons","lesson","activity","self","ar","skills","summary"];
+const head = (icon,title,sub="") => `<section class="phead"><div class="pi">${ic(icon)}</div><div class="grow"><h1>${title}</h1>${sub?`<p>${sub}</p>`:""}</div>${PATH_PAGES.includes(PAGE)?pathChip():""}</section>`;
 function pager(prev, next){
   const p = prev ? `<a class="btn ghost" href="${prev.href}">${ic("prev")}${prev.t}</a>` : "<span></span>";
   const n = !next ? "<span></span>" : (next.href ? `<a class="btn" href="${next.href}">${next.t}${ic("next")}</a>` : `<button class="btn" data-act="${next.act}">${next.t}${ic("next")}</button>`);
@@ -233,6 +248,7 @@ function pHome(){
   return `<section class="home">
     <span class="kick">${ic("book")}بحث بعنوان</span>
     <div class="frame"><h1>${TITLE}</h1></div>
+    ${SITE?`<span class="pbadge">${ic(SITE==="del"?"clock":"power")}${PATH_NAME[SITE]}</span>`:""}
     <span class="kick">${ic("pen")}إعداد</span>
     <div class="author"><b>أ.م.د/ منى عبدالوهاب أحمد</b><span>أستاذ مساعد تكنولوجيا التعليم</span><span>كلية التربية النوعية - جامعة الزقازيق</span></div>
   </section>`;
@@ -409,7 +425,7 @@ function guideBanner(i){
   const pre = DEL() && !(d && d.sw) ? "اطلعت على محاولتك. " : "";
   return botSay(`<h3>${pre}سأوجهك ${an?"توجيهاً تحليلياً: من الجزء إلى الكل":"توجيهاً كلياً: من الكل إلى الجزء"}${d&&d.sw?` <span class="chip amber">${ic("refresh")}غيّرت التوجيه أثناء النشاط</span>`:""}</h3>
     <p>${WHY[rid]||""}</p>
-    <details><summary>${ic("info")}لماذا هذا القرار؟</summary><div class="xind">${ind.map(x=>`<span class="${x[3]?"ok":"no"}">${ic(x[0])}${x[1]}: <b>${x[2]}</b></span>`).join("")}<span>${ic("brain")}القاعدة المطبقة: <b dir="ltr">${rid}</b> · ${RID[rid]?RID[rid].when:""}</span></div></details>`, {mode, mood, tag:"قرار التوجيه الذكي", cls:"gdec"});
+    <details><summary>${ic("info")}لماذا هذا القرار؟</summary><div class="xind">${ind.map(x=>`<span class="${x[3]?"ok":"no"}">${ic(x[0])}${x[1]}: <b>${x[2]}</b></span>`).join("")}<span>${ic("brain")}القاعدة المطبقة: <b dir="ltr">${rid}</b> · ${RID[rid]?RID[rid].when:""}</span></div></details>`, {mode, mood, tag:`قرار التوجيه الذكي · ${DEL()?"توجيه مؤجل":"توجيه فوري"}`, cls:"gdec"});
 }
 function pLesson(){
   const l = MOD.lessons[PI];
@@ -452,7 +468,7 @@ function pActivity(){
   }
   if(!tried(i) && !done){
     const v = (m.r[K+".try"]||"");
-    return head("pen",`النشاط التعليمي (${i+1})`,l.t)+brief
+    return head("pen",`النشاط التعليمي (${i+1})`,l.t)+timingBar(i,"try")+brief
       + botSay(`<h3>حاول أولاً بنفسك</h3><p>اقرأ المهمة جيداً واكتب محاولتك الأولى لحلها دون مساعدة. بعد أن تقدّم محاولتك سأعرض عليك التوجيه المناسب لك لتكمل النشاط.</p>`, {mode:"", mood:"happy", tag:"المحاولة المستقلة"})
       + `<div class="card stack s"><h3 class="sec"><span class="si">${ic("pen")}</span>محاولتك الأولى</h3>${ta(K+".try","اكتب هنا كيف ستحل المهمة: ماذا ستفعل، وبأي ترتيب، ولماذا؟")}<p class="muted small">اكتب 20 حرفاً على الأقل.</p>
         <div><button class="btn" data-act="tryDone">${ic("check")}قدّم محاولتي واعرض التوجيه</button></div><div class="err">${vp.err||""}</div></div>`
@@ -460,7 +476,7 @@ function pActivity(){
   }
   const startHint = baseLv(i)>=1 && !done ? botSay(`<b>تلميح موجه:</b> ${A ? `ابدأ بـ «${a.A[0]}»، ولا تنتقل للخطوة التالية قبل إتمامها.` : `قبل أن تبدأ، اربط بين «${a.H[0]}» و«${a.H[1]||a.H[0]}»، ثم انظر لباقي الجوانب في ضوئهما.`}${pr.type==="classify"&&HINT_A[i]?" "+HINT_A[i]:""}`, {size:"mini", mood:"think", name:false}) : "";
   const tryBox = DEL() && m.r[K+".try"] ? `<details class="card mytry"><summary>${ic("pen")}<b>محاولتك الأولى</b><span class="muted small">(اضغط لعرضها)</span></summary><p>${esc(m.r[K+".try"])}</p></details>` : "";
-  return head("pen",`النشاط التعليمي (${i+1})`,l.t)+guideBanner(i)+startHint+brief+tryBox
+  return head("pen",`النشاط التعليمي (${i+1})`,l.t)+timingBar(i,"guide")+guideBanner(i)+startHint+brief+tryBox
     + (!A && MAP_LESSONS.includes(i) ? systemMap(m,K) : "")
     + `<div class="gpanel"><div class="gh">${ic(A?"steps":"map")}${A?"التوجيه التحليلي: نفّذ المهمة خطوة بخطوة":"التوجيه الكلي: كوّن الصورة الكاملة أولاً"}</div><div class="gb">${guide}</div></div>`
     + product + (done?`<div class="fb ok">${ic("check")}<span>أتممت هذا النشاط.</span></div>`:"") + `<div class="err">${vp.err||""}</div>`
@@ -799,10 +815,10 @@ function adminStats(list){
     <div class="g2" style="align-items:start">
       <div class="vchart"><div class="vt">متوسط درجة الاختبار القبلي والبعدي لكل مجموعة (من 10)</div>
         <div class="vlegend"><span><i class="s1"></i>القبلي</span><span><i class="s2"></i>البعدي</span></div>
-        <div class="vplot"><div class="vgrid"><span data-v="10"></span><span data-v="5"></span><span data-v="0"></span></div>${["imm","del"].map(g=>{ const L = list.filter(s=>s.grp===g), pr = L.filter(s=>s.m&&s.m.pre).map(s=>s.m.pre.score), po = L.filter(s=>s.m&&s.m.post).map(s=>s.m.post.score), pa = L.filter(s=>s.m&&s.m.pre&&s.m.post);
+        <div class="vplot"><div class="vgrid"><span data-v="10"></span><span data-v="5"></span><span data-v="0"></span></div>${PATHS.map(g=>{ const L = list.filter(s=>s.grp===g), pr = L.filter(s=>s.m&&s.m.pre).map(s=>s.m.pre.score), po = L.filter(s=>s.m&&s.m.post).map(s=>s.m.post.score), pa = L.filter(s=>s.m&&s.m.pre&&s.m.post);
           return `<div class="vg"><div class="vbars">${bar(avg(pr),"s1","القبلي")}${bar(avg(po),"s2","البعدي")}</div><div class="vl">${GRPS[g]} (${L.length})<small>متوسط الفرق ${pa.length?f1(avg(pa.map(s=>s.m.post.score-s.m.pre.score))):"-"}</small></div></div>`; }).join("")}</div></div>
       <div class="scroll"><table class="t"><thead><tr><th>التوقيت × النمط الغالب</th><th>العدد</th><th>متوسط القبلي</th><th>متوسط البعدي</th></tr></thead><tbody>
-        ${["imm","del"].flatMap(g=>["holistic","analytic"].map(md=>{ const L = list.filter(s=>s.grp===g && domOf(s)===md), pr = L.filter(s=>s.m&&s.m.pre).map(s=>s.m.pre.score), po = L.filter(s=>s.m&&s.m.post).map(s=>s.m.post.score);
+        ${PATHS.flatMap(g=>["holistic","analytic"].map(md=>{ const L = list.filter(s=>s.grp===g && domOf(s)===md), pr = L.filter(s=>s.m&&s.m.pre).map(s=>s.m.pre.score), po = L.filter(s=>s.m&&s.m.post).map(s=>s.m.post.score);
           return `<tr><td>${GRPS[g]} · ${SNAME[md]}</td><td class="num">${L.length}</td><td class="num">${f1(avg(pr))}</td><td class="num">${f1(avg(po))}</td></tr>`; })).join("")}
       </tbody></table><p class="muted small" style="margin-top:6px">النمط الغالب: النمط الذي حدده النظام الخبير للطالب في أكثر الموضوعات (الطلاب المتساوون لا يدخلون في الخلايا).</p></div>
     </div>
@@ -820,19 +836,19 @@ function kbCard(){
 function pAdmin(){
   if(!adminOk) return head("lock","دخول الأدمن","لوحة الباحث، للقائم على التجربة فقط.")+`<div class="card" style="max-width:440px;width:100%;margin:0 auto">
     <form id="pinForm" class="stack">${ONLINE?`<div><label for="fEmail">البريد الإلكتروني</label><input type="text" id="fEmail" dir="ltr" autocomplete="username" inputmode="email"></div><div><label for="fPin">كلمة المرور</label><input type="password" id="fPin" autocomplete="current-password"></div>`:`<div><label for="fPin">الرقم السري</label><input type="password" id="fPin" autocomplete="off"></div>`}<div class="err" id="pinErr"></div><button class="btn" type="submit">دخول${ic("next")}</button></form></div>`;
-  const list = Object.values(DB.students);
+  const list = Object.values(DB.students).filter(s=>!SITE || !s.grp || s.grp===SITE);
   if(vp.detail && DB.students[vp.detail]){ const s = DB.students[vp.detail], r = s.m ? s.m.r : {};
     const lg = (s.m&&s.m.ge&&s.m.ge.log)||[];
     return head("user",esc(s.name),"سجل قرارات التوجيه والإجابات المكتوبة")+`<div class="card stack s"><h3>${ic("brain")} سجل قرارات التوجيه (${lg.length})</h3>${lg.length?`<div class="scroll"><table class="t"><thead><tr><th>الموضوع</th><th>نقطة القرار</th><th>الجزء</th><th>الكل</th><th>القرار</th><th>القاعدة</th><th>الوقت</th></tr></thead><tbody>${lg.map(x=>`<tr><td class="num">${x.i+1}</td><td>${x.pt==="diag"?"مؤشر الأداء":"أثناء النشاط"}</td><td>${x.dp==null?"-":(x.dp?"✓":"✗")}</td><td>${x.dw==null?"-":(x.dw?"✓":"✗")}</td><td>${SNAME[x.mode]}${x.lv?" + "+HELP[x.lv]:""}</td><td title="${RID[x.rule]?RID[x.rule].when:""}"><b dir="ltr">${x.rule}</b></td><td class="num small">${new Date(x.at).toLocaleString("ar-EG",{dateStyle:"short",timeStyle:"short"})}</td></tr>`).join("")}</tbody></table></div>`:`<p class="muted small">لم يتخذ أي قرار بعد.</p>`}</div>`+Object.keys(r).sort().filter(k=>(r[k]||"").trim()).map(k=>`<div class="card stack s" style="padding:16px"><b class="small" style="color:var(--v)">${esc(label(k))}</b><p>${esc(r[k])}</p></div>`).join("")
       +(Object.keys(r).length?"":`<p class="muted">لا توجد إجابات مكتوبة بعد.</p>`)+`<div class="pager"><button class="btn ghost" data-act="adminBack">${ic("prev")}قائمة الطلاب</button><span></span></div>`; }
   const rows = list.map(s=>{ const m=s.m, cur=guideNow(s), gv=Object.values((m&&m.ge&&m.ge.d)||{});
     return `<tr><td>${esc(s.code)}</td><td>${esc(s.name)}</td>
-     <td><select data-grp="${esc(s.code)}" aria-label="المجموعة" class="${s.grp?"":"warn"}"><option value="" ${s.grp?"":"selected"} disabled>غير محددة</option><option value="imm" ${s.grp==="imm"?"selected":""}>فوري (الأولى)</option><option value="del" ${s.grp==="del"?"selected":""}>مؤجل (الثانية)</option></select></td>
+     ${SITE?"":`<td><select data-grp="${esc(s.code)}" aria-label="المجموعة" class="${s.grp?"":"warn"}"><option value="" ${s.grp?"":"selected"} disabled>غير محددة</option><option value="imm" ${s.grp==="imm"?"selected":""}>فوري (الأولى)</option><option value="del" ${s.grp==="del"?"selected":""}>مؤجل (الثانية)</option></select></td>`}
      <td><select data-ov="${esc(s.code)}" aria-label="نمط التوجيه"><option value="">تلقائي${!s.override&&cur?" · "+SNAME[cur]:""}</option><option value="analytic" ${s.override==="analytic"?"selected":""}>تحليلي (يدوي، R0)</option><option value="holistic" ${s.override==="holistic"?"selected":""}>كلي (يدوي، R0)</option></select></td>
      <td class="num">${gv.filter(x=>(x.act||x.mode)==="analytic").length} / ${gv.filter(x=>(x.act||x.mode)==="holistic").length}${gv.some(x=>x.act)?` <span class="chip amber" title="تحول أثناء النشاط">${gv.filter(x=>x.act).length}</span>`:""}</td>
      <td class="num">${m&&m.pre?m.pre.score:"-"}</td><td class="num">${m&&m.post?m.post.score:"-"}</td><td class="num">${m?lessonsDone(m)+" / "+NL:"-"}</td><td class="num">${m?m.err:"-"}</td>
      <td><button class="btn ghost sm" data-act="detail" data-code="${esc(s.code)}">السجل</button> <button class="btn ghost sm" data-act="delStu" data-code="${esc(s.code)}">${vp.del===s.code?"تأكيد الحذف":"حذف"}</button></td></tr>`; }).join("");
-  return head("chart","لوحة الباحث","مجموعتان: توجيه ذكي فوري / توجيه ذكي مؤجل · نمط التوجيه (كلي/تحليلي) يتحدد من أداء الطالب")+`
+  return head("chart","لوحة الباحث", SITE ? `${PATH_NAME[SITE]} · نمط التوجيه (كلي/تحليلي) يتحدد من أداء الطالب` : "مجموعتان: توجيه ذكي فوري / توجيه ذكي مؤجل · نمط التوجيه (كلي/تحليلي) يتحدد من أداء الطالب")+`
     <div class="row">${ONLINE?`<span class="chip ok">${ic("check")}متصل بقاعدة البيانات · ${esc(FB.adminEmail()||"")}</span><button class="btn ghost sm" data-act="adminRefresh">${ic("refresh")}تحديث البيانات</button>`:`<span class="chip amber">${ic("alert")}وضع محلي: البيانات من هذا الجهاز فقط</span>`}<span class="grow"></span><button class="btn ghost sm" data-act="adminOut">${ic("out")}خروج الأدمن</button></div>
     ${addCard()}
     <div class="card row" style="align-items:center;gap:18px"><img src="${qrImg(markerURL(), 10)}" alt="علامة QR لمهارة فك وتركيب RAM" class="qr-img">
@@ -842,7 +858,9 @@ function pAdmin(){
         <div><a class="btn sm" href="${qrImg(markerURL(), 16)}" download="qr-ram.gif">${ic("save")}تحميل العلامة للطباعة</a></div></div></div>
     ${adminStats(list)}
     ${kbCard()}
-    <div class="card stack s"><div class="row"><h3 class="grow">الطلاب (${list.length}) · فوري ${list.filter(s=>s.grp==="imm").length} · مؤجل ${list.filter(s=>s.grp==="del").length}${list.some(s=>!s.grp)?` · <span style="color:var(--bad)">غير محدد ${list.filter(s=>!s.grp).length}</span>`:""}</h3>${list.some(s=>!s.grp)?`<button class="btn sm amber" data-act="balanceGrp">${ic("refresh")}توزيع غير المحددين عشوائياً</button>`:""}</div>${ONLINE?`<p class="muted small">الحذف يمسح بيانات الطالب من البيئة. لإعادة استخدام نفس اسم المستخدم، احذف حسابه أيضاً من Firebase Console ← Authentication ← Users.</p>`:""}<div class="scroll"><table class="t"><thead><tr><th>اسم المستخدم</th><th>الاسم</th><th>المجموعة</th><th>التوجيه</th><th>قرارات ت / ك</th><th>قبلي</th><th>بعدي</th><th>الموضوعات</th><th>أخطاء</th><th></th></tr></thead><tbody>${rows||`<tr><td colspan="10" class="muted">لا توجد بيانات بعد.</td></tr>`}</tbody></table></div></div>
+    <div class="card stack s"><h3>${ic("eye")} ${SITE?"معاينة المسار كطالب":"معاينة المسارين"}</h3><p class="muted small">ادخل البيئة كطالب تجريبي في أي مسار لترى الفرق في توقيت ظهور التوجيه. بيانات المعاينة لا تُحفظ في قاعدة البيانات، وكل الموضوعات مفتوحة فيها.</p>
+      <div class="row">${PATHS.includes("imm")?`<button class="btn" data-act="preview" data-g="imm">${ic("power")}معاينة المسار الأول: التوجيه الفوري</button>`:""}${PATHS.includes("del")?`<button class="btn amber" data-act="preview" data-g="del">${ic("clock")}معاينة المسار الثاني: التوجيه المؤجل</button>`:""}</div></div>
+    <div class="card stack s"><div class="row"><h3 class="grow">الطلاب (${list.length})${SITE?` · ${PATH_NAME[SITE]}`:` · فوري ${list.filter(s=>s.grp==="imm").length} · مؤجل ${list.filter(s=>s.grp==="del").length}`}${!SITE&&list.some(s=>!s.grp)?` · <span style="color:var(--bad)">غير محدد ${list.filter(s=>!s.grp).length}</span>`:""}</h3>${!SITE&&list.some(s=>!s.grp)?`<button class="btn sm amber" data-act="balanceGrp">${ic("refresh")}توزيع غير المحددين عشوائياً</button>`:""}</div>${ONLINE?`<p class="muted small">الحذف يمسح بيانات الطالب من البيئة. لإعادة استخدام نفس اسم المستخدم، احذف حسابه أيضاً من Firebase Console ← Authentication ← Users.</p>`:""}<div class="scroll"><table class="t"><thead><tr><th>اسم المستخدم</th><th>الاسم</th>${SITE?"":"<th>المجموعة</th>"}<th>التوجيه</th><th>قرارات ت / ك</th><th>قبلي</th><th>بعدي</th><th>الموضوعات</th><th>أخطاء</th><th></th></tr></thead><tbody>${rows||`<tr><td colspan="${SITE?9:10}" class="muted">لا توجد بيانات بعد.</td></tr>`}</tbody></table></div></div>
     <div class="g2"><div class="card stack s"><h3>تصدير النتائج (CSV)</h3><textarea class="mono" id="csv1" readonly>${esc(csvSummary())}</textarea><div class="row"><button class="btn sm" data-act="copy" data-t="csv1">نسخ</button><span class="muted small" id="m-csv1"></span></div></div>
       <div class="card stack s"><h3>تصدير سجل قرارات التوجيه (CSV)</h3><textarea class="mono" id="csv3" readonly>${esc(csvDecisions())}</textarea><div class="row"><button class="btn sm" data-act="copy" data-t="csv3">نسخ</button><span class="muted small" id="m-csv3"></span></div></div>
       <div class="card stack s"><h3>تصدير الإجابات المكتوبة (CSV)</h3><textarea class="mono" id="csv2" readonly>${esc(csvAnswers())}</textarea><div class="row"><button class="btn sm" data-act="copy" data-t="csv2">نسخ</button><span class="muted small" id="m-csv2"></span></div></div></div>`;
@@ -875,13 +893,16 @@ document.addEventListener("click", ev=>{
   const a = ev.target.closest("[data-act]"); if(!a || a.disabled) return;
   const d = a.dataset, m = S() ? M() : null;
   switch(d.act){
-    case "logout": (ONLINE ? FB.logout() : Promise.resolve()).catch(()=>{}).then(()=>{ setMe(null); goto(U.home); }); break;
+    case "logout": if(isPV(me)){ delete DB.students[me]; setMe(null); save(); goto(U.admin); break; }
+      (ONLINE ? FB.logout() : Promise.resolve()).catch(()=>{}).then(()=>{ setMe(null); goto(U.home); }); break;
     case "logoutHere": (ONLINE ? FB.logout() : Promise.resolve()).catch(()=>{}).then(()=>{ setMe(null); location.reload(); }); break;
     case "genPass": { const f = document.getElementById("aPass"); if(f) f.value = genPass(); break; }
     case "addBulk": { const box = document.getElementById("fBulk"); vp.bulk = box ? box.value : ""; addBulk(); break; }
     case "clearAdded": ADDED = []; render(); break;
     case "tq": TT[d.kind][+d.q] = +d.o; vp.err = ""; render(); break;
     case "submitTest": submitTest(PAGE==="pretest"?"pre":"post"); break;
+    case "preview": { const code = "pv-"+d.g; DB.students[code] = {name:d.g==="del"?"معاينة: التوجيه المؤجل":"معاينة: التوجيه الفوري", code, grp:d.g, preview:true, m:{start:Date.now(), r:{}, c:{}, f:{}, p:{}, err:0, pre:{score:5, a:MOD.test.map((q,k)=>k%2?q.k:(q.k+1)%4), t:0, at:Date.now()}}};
+      setMe(code); try{ localStorage.setItem(LS, JSON.stringify(DB)); }catch(e){} location.href = U.lessons; break; }
     case "balanceGrp": { const un = Object.values(DB.students).filter(s=>!s.grp); for(let k=un.length-1;k>0;k--){ const j = Math.floor(Math.random()*(k+1)); [un[k],un[j]] = [un[j],un[k]]; }
       un.forEach(s=>{ s.grp = balancedGroup(); if(ONLINE) FB.setGroup(s.code, s.grp).catch(e=>alertAdmin(e)); }); save(); render(); break; }
     case "tryDone": { const K = "L"+PI, v = (m.r[K+".try"]||"").trim(); if(v.length < 20){ fail("اكتب محاولتك الأولى (20 حرفاً على الأقل)."); break; }
@@ -960,7 +981,7 @@ window.addEventListener("beforeunload", ()=>{ try{ localStorage.setItem(LS, JSON
 /* ---- الأدمن على قاعدة البيانات ---- */
 function alertAdmin(e){ console.warn(e); const m = e && e.code==="permission-denied" ? "ليست لديك صلاحية الأدمن على قاعدة البيانات." : "تعذر الحفظ على قاعدة البيانات. تحقق من الإنترنت."; syncNote(m); setTimeout(()=>syncNote(""), 5000); }
 async function loadAdmin(){
-  const list = await FB.listStudents(); DB.students = list;
+  const list = await FB.listStudents(); DB.students = SITE ? Object.fromEntries(Object.entries(list).filter(([k,v])=>!v.grp || v.grp===SITE)) : list;
   const st = await FB.getSettings().catch(()=>null); 
   try{ localStorage.setItem(LS, JSON.stringify(DB)); }catch(e){}
 }
@@ -987,6 +1008,7 @@ async function studentLogin(u, pw, er, btn){
   let remote = null;
   try{ remote = await FB.getStudent(u); }catch(e){ console.warn(e); }
   if(!remote){ await FB.logout(); btn.disabled = false; er.textContent = "حسابك غير مفعّل في البيئة. راجع القائم على التجربة."; return; }
+  if(SITE && remote.grp && remote.grp!==SITE){ await FB.logout(); btn.disabled = false; er.textContent = `حسابك مسجل في ${PATH_NAME[remote.grp]}. ادخل من رابط مسارك.`; return; }
   DB.students[u] = remote; setMe(u); save();
   goto(nextAfterLogin(remote));
 }
@@ -999,7 +1021,7 @@ function addMsg(code){ return ({"auth/email-already-in-use":"اسم المستخ
 function balancedGroup(){ const v = Object.values(DB.students), a = v.filter(s=>s.grp==="imm").length, b = v.filter(s=>s.grp==="del").length; return a<=b ? "imm" : "del"; }
 function parseGrp(x){ x = (x||"").trim(); if(/^(1|imm|فوري|فوري.*|الأولى|اولى)$/i.test(x)) return "imm"; if(/^(2|del|مؤجل|مؤجلة|الثانية|ثانية)$/i.test(x)) return "del"; return ""; }
 async function addStudent(name, u, pw, grp){
-  name = (name||"").trim().replace(/\s+/g," "); u = (u||"").trim().toLowerCase(); pw = (pw||"").trim() || genPass(); grp = grp || balancedGroup();
+  name = (name||"").trim().replace(/\s+/g," "); u = (u||"").trim().toLowerCase(); pw = (pw||"").trim() || genPass(); grp = SITE || grp || balancedGroup();
   const row = {name, user:u, pass:pw, grp, ok:false, msg:""};
   if(name.split(" ").length < 2) row.msg = "اكتب الاسم كاملاً";
   else if(!USER_RE.test(u)) row.msg = "اسم المستخدم: حروف إنجليزية صغيرة وأرقام فقط (3 أحرف على الأقل)";
@@ -1028,11 +1050,11 @@ function addCard(){
       <form id="addForm" class="stack s" novalidate><b class="small">طالب واحد</b>
         <div><label for="aName">الاسم الرباعي</label><input type="text" id="aName" autocomplete="off"></div>
         <div class="g2" style="gap:10px"><div><label for="aUser">اسم المستخدم</label><input type="text" id="aUser" dir="ltr" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="s101"></div>
-          <div><label for="aGrp">المجموعة</label><select id="aGrp"><option value="">توزيع متوازن تلقائي</option><option value="imm">${GRP.imm}</option><option value="del">${GRP.del}</option></select></div>
+          ${SITE?`<input type="hidden" id="aGrp" value="${SITE}">`:`<div><label for="aGrp">المجموعة</label><select id="aGrp"><option value="">توزيع متوازن تلقائي</option><option value="imm">${GRP.imm}</option><option value="del">${GRP.del}</option></select></div>`}
           <div><label for="aPass">كلمة المرور</label><div class="row" style="gap:6px;flex-wrap:nowrap"><input type="text" id="aPass" dir="ltr" autocomplete="off" placeholder="6 أحرف على الأقل"><button class="btn ghost sm" type="button" data-act="genPass" title="توليد كلمة مرور">${ic("refresh")}</button></div></div></div>
         <div><button class="btn" type="submit" ${vp.busy?"disabled":""}>${ic("check")}إضافة الطالب</button></div></form>
       <div class="stack s"><b class="small">قائمة طلاب مرة واحدة</b>
-        <label for="fBulk" class="muted small" style="font-weight:500">كل سطر: الاسم، اسم المستخدم، كلمة المرور، المجموعة (فوري أو مؤجل). لو تركت كلمة المرور فارغة تتولد تلقائياً، ولو تركت المجموعة فارغة يتوزع الطالب تلقائياً على المجموعة الأقل عدداً. تقدر تنسخ الأعمدة من Excel وتلصقها مباشرة.</label>
+        <label for="fBulk" class="muted small" style="font-weight:500">${SITE?`كل سطر: الاسم، اسم المستخدم، كلمة المرور. لو تركت كلمة المرور فارغة تتولد تلقائياً. كل الطلاب المضافين هنا في ${PATH_NAME[SITE]}.`:"كل سطر: الاسم، اسم المستخدم، كلمة المرور، المجموعة (فوري أو مؤجل). لو تركت كلمة المرور فارغة تتولد تلقائياً، ولو تركت المجموعة فارغة يتوزع الطالب تلقائياً على المجموعة الأقل عدداً."} تقدر تنسخ الأعمدة من Excel وتلصقها مباشرة.</label>
         <textarea id="fBulk" class="mono" style="direction:rtl" placeholder="أحمد محمد علي حسن، s101، 123987، فوري&#10;منى سامي أحمد محمود، s102، ، مؤجل">${esc(vp.bulk||"")}</textarea>
         <div class="row"><button class="btn" data-act="addBulk" ${vp.busy?"disabled":""}>${ic("list")}إضافة القائمة</button><span class="muted small">${vp.prog||""}</span></div></div>
     </div>
@@ -1071,14 +1093,14 @@ async function boot(){
           let remote = null; try{ remote = await fb.getStudent(su); }catch(e){ remote = (e && e.code==="permission-denied") ? false : null; }
           if(remote) DB.students[su] = remote;
           else if(remote===false || !DB.students[su]) setMe(null);
-        } else if(me) setMe(null);
+        } else if(me && !isPV(me)) setMe(null);
       }
     }catch(e){ console.warn("boot sync failed, using local copy", e); }
   }
   applyStyle();
   const redirect = gate();
   if(redirect){ location.replace(redirect); return; }
-  document.getElementById("app").innerHTML = topBar() + '<main id="main" class="page enter"><div id="ptop"></div><div id="pbody"></div><div id="pbot"></div></main>';
+  document.getElementById("app").innerHTML = pvBar() + topBar() + '<main id="main" class="page enter"><div id="ptop"></div><div id="pbody"></div><div id="pbot"></div></main>';
   render();
 }
 boot();
